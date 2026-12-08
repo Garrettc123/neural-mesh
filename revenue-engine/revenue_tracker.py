@@ -66,4 +66,198 @@ class QuantumRevenueEngine:
         )
         
         self.products[product_id] = product
-        print(f\"✓ Registered: {product_name}\")\n        print(f\"  Target MRR: ${target_mrr:,.2f}\")\n        print(f\"  Annual Run Rate: ${target_mrr * 12:,.2f}\")\n        \n        return product\n    \n    def record_transaction(self, product_id: str, amount: float,\n                          stream_type: RevenueStream = RevenueStream.SAAS_SUBSCRIPTION) -> bool:\n        \"\"\"Record a revenue transaction\"\"\"\n        \n        if product_id not in self.products:\n            return False\n        \n        metric = RevenueMetric(\n            stream_type=stream_type,\n            amount=amount,\n            source_product=product_id\n        )\n        \n        self.products[product_id].revenue_history.append(metric)\n        self.total_revenue_history.append(metric)\n        \n        return True\n    \n    def update_customer_count(self, product_id: str, customer_count: int) -> bool:\n        \"\"\"Update active customer count for a product\"\"\"\n        \n        if product_id not in self.products:\n            return False\n        \n        self.products[product_id].active_customers = customer_count\n        return True\n    \n    def calculate_churn_rate(self, product_id: str, previous_customers: int,\n                            current_customers: int, period_days: int = 30) -> float:\n        \"\"\"Calculate churn rate for a product\"\"\"\n        \n        if previous_customers == 0:\n            return 0.0\n        \n        churned = max(0, previous_customers - current_customers)\n        churn_rate = (churned / previous_customers) * 100\n        \n        if product_id in self.products:\n            self.products[product_id].churn_rate = churn_rate\n        \n        return churn_rate\n    \n    def calculate_ltv(self, product_id: str, avg_monthly_revenue: float,\n                     avg_customer_lifespan_months: int = 24) -> float:\n        \"\"\"Calculate lifetime value for a product\"\"\"\n        \n        ltv = avg_monthly_revenue * avg_customer_lifespan_months\n        \n        if product_id in self.products:\n            self.products[product_id].lifetime_value = ltv\n        \n        return ltv\n    \n    def get_product_summary(self, product_id: str) -> Optional[Dict]:\n        \"\"\"Get revenue summary for a specific product\"\"\"\n        \n        if product_id not in self.products:\n            return None\n        \n        product = self.products[product_id]\n        total_transactions = sum(m.amount for m in product.revenue_history)\n        \n        return {\n            \"product_id\": product.product_id,\n            \"product_name\": product.product_name,\n            \"target_mrr\": product.monthly_recurring_revenue,\n            \"annual_run_rate\": product.monthly_recurring_revenue * 12,\n            \"active_customers\": product.active_customers,\n            \"churn_rate\": f\"{product.churn_rate:.2f}%\",\n            \"lifetime_value\": f\"${product.lifetime_value:,.2f}\",\n            \"total_recorded_revenue\": f\"${total_transactions:,.2f}\",\n            \"pricing_range\": f\"${product.pricing_tier_min} - ${product.pricing_tier_max}/month\"\n        }\n    \n    def get_portfolio_summary(self) -> Dict:\n        \"\"\"Get summary of entire revenue portfolio\"\"\"\n        \n        total_mrr = sum(p.monthly_recurring_revenue for p in self.products.values())\n        total_arr = total_mrr * 12\n        total_customers = sum(p.active_customers for p in self.products.values())\n        avg_churn = sum(p.churn_rate for p in self.products.values()) / len(self.products) if self.products else 0\n        \n        return {\n            \"total_products\": len(self.products),\n            \"total_mrr\": f\"${total_mrr:,.2f}\",\n            \"total_arr\": f\"${total_arr:,.2f}\",\n            \"total_active_customers\": total_customers,\n            \"average_churn_rate\": f\"{avg_churn:.2f}%\",\n            \"portfolio\": [self.get_product_summary(pid) for pid in self.products.keys()]\n        }\n    \n    def project_revenue(self, months: int = 12) -> Dict:\n        \"\"\"Project revenue for next N months\"\"\"\n        \n        projections = []\n        current_date = datetime.utcnow()\n        \n        for month in range(1, months + 1):\n            projection_date = current_date + timedelta(days=30 * month)\n            \n            # Calculate projection considering churn\n            total_projected = 0\n            for product in self.products.values():\n                # Simple projection: MRR adjusted for churn\n                churn_factor = 1 - (product.churn_rate / 100)\n                projected_mrr = product.monthly_recurring_revenue * (churn_factor ** month)\n                total_projected += projected_mrr\n            \n            projections.append({\n                \"month\": month,\n                \"date\": projection_date.isoformat(),\n                \"projected_mrr\": f\"${total_projected:,.2f}\",\n                \"projected_arr\": f\"${total_projected * 12:,.2f}\"\n            })\n        \n        return {\n            \"projection_period_months\": months,\n            \"projections\": projections\n        }\n    \n    def export_report(self, filepath: str) -> bool:\n        \"\"\"Export revenue report to JSON file\"\"\"\n        \n        try:\n            report = {\n                \"generated_at\": datetime.utcnow().isoformat(),\n                \"portfolio_summary\": self.get_portfolio_summary(),\n                \"revenue_projections\": self.project_revenue(12),\n                \"products\": {\n                    pid: asdict(product) for pid, product in self.products.items()\n                }\n            }\n            \n            # Convert lists to JSON-serializable format\n            report_json = json.dumps(report, indent=2, default=str)\n            \n            with open(filepath, 'w') as f:\n                f.write(report_json)\n            \n            return True\n        except Exception as e:\n            print(f\"✗ Error exporting report: {str(e)}\")\n            return False\n\n\nif __name__ == \"__main__\":\n    # Example usage\n    engine = QuantumRevenueEngine()\n    \n    # Register products\n    engine.register_product(\n        \"mesh-messenger\",\n        \"Zero-Human Mesh Messenger\",\n        9.0, 99.0, 14500.0\n    )\n    \n    engine.register_product(\n        \"governance-platform\",\n        \"Zero-Human AI Governance Platform\",\n        299.0, 1999.0, 50000.0\n    )\n    \n    # Update metrics\n    engine.update_customer_count(\"mesh-messenger\", 2000)\n    engine.update_customer_count(\"governance-platform\", 50)\n    \n    # Calculate churn\n    engine.calculate_churn_rate(\"mesh-messenger\", 2100, 2000)\n    engine.calculate_churn_rate(\"governance-platform\", 52, 50)\n    \n    # Calculate LTV\n    engine.calculate_ltv(\"mesh-messenger\", 72.50, 24)  # $7.25/customer/month\n    engine.calculate_ltv(\"governance-platform\", 1000, 24)\n    \n    # Print portfolio summary\n    print(\"\\n\" + \"=\"*60)\n    print(\"PORTFOLIO REVENUE SUMMARY\")\n    print(\"=\"*60)\n    \n    summary = engine.get_portfolio_summary()\n    print(f\"Total Products: {summary['total_products']}\")\n    print(f\"Total MRR: {summary['total_mrr']}\")\n    print(f\"Total ARR: {summary['total_arr']}\")\n    print(f\"Total Active Customers: {summary['total_active_customers']}\")\n    print(f\"Average Churn Rate: {summary['average_churn_rate']}\")\n    \n    # Export report\n    engine.export_report(\"revenue_report.json\")\n    print(f\"\\n✓ Report exported to revenue_report.json\")\n
+        print(f"✓ Registered: {product_name}")
+        print(f"  Target MRR: ${target_mrr:,.2f}")
+        print(f"  Annual Run Rate: ${target_mrr * 12:,.2f}")
+        
+        return product
+    
+    def record_transaction(self, product_id: str, amount: float,
+                          stream_type: RevenueStream = RevenueStream.SAAS_SUBSCRIPTION) -> bool:
+        """Record a revenue transaction"""
+        
+        if product_id not in self.products:
+            return False
+        
+        metric = RevenueMetric(
+            stream_type=stream_type,
+            amount=amount,
+            source_product=product_id
+        )
+        
+        self.products[product_id].revenue_history.append(metric)
+        self.total_revenue_history.append(metric)
+        
+        return True
+    
+    def update_customer_count(self, product_id: str, customer_count: int) -> bool:
+        """Update active customer count for a product"""
+        
+        if product_id not in self.products:
+            return False
+        
+        self.products[product_id].active_customers = customer_count
+        return True
+    
+    def calculate_churn_rate(self, product_id: str, previous_customers: int,
+                            current_customers: int, period_days: int = 30) -> float:
+        """Calculate churn rate for a product"""
+        
+        if previous_customers == 0:
+            return 0.0
+        
+        churned = max(0, previous_customers - current_customers)
+        churn_rate = (churned / previous_customers) * 100
+        
+        if product_id in self.products:
+            self.products[product_id].churn_rate = churn_rate
+        
+        return churn_rate
+    
+    def calculate_ltv(self, product_id: str, avg_monthly_revenue: float,
+                     avg_customer_lifespan_months: int = 24) -> float:
+        """Calculate lifetime value for a product"""
+        
+        ltv = avg_monthly_revenue * avg_customer_lifespan_months
+        
+        if product_id in self.products:
+            self.products[product_id].lifetime_value = ltv
+        
+        return ltv
+    
+    def get_product_summary(self, product_id: str) -> Optional[Dict]:
+        """Get revenue summary for a specific product"""
+        
+        if product_id not in self.products:
+            return None
+        
+        product = self.products[product_id]
+        total_transactions = sum(m.amount for m in product.revenue_history)
+        
+        return {
+            "product_id": product.product_id,
+            "product_name": product.product_name,
+            "target_mrr": product.monthly_recurring_revenue,
+            "annual_run_rate": product.monthly_recurring_revenue * 12,
+            "active_customers": product.active_customers,
+            "churn_rate": f"{product.churn_rate:.2f}%",
+            "lifetime_value": f"${product.lifetime_value:,.2f}",
+            "total_recorded_revenue": f"${total_transactions:,.2f}",
+            "pricing_range": f"${product.pricing_tier_min} - ${product.pricing_tier_max}/month"
+        }
+    
+    def get_portfolio_summary(self) -> Dict:
+        """Get summary of entire revenue portfolio"""
+        
+        total_mrr = sum(p.monthly_recurring_revenue for p in self.products.values())
+        total_arr = total_mrr * 12
+        total_customers = sum(p.active_customers for p in self.products.values())
+        avg_churn = sum(p.churn_rate for p in self.products.values()) / len(self.products) if self.products else 0
+        
+        return {
+            "total_products": len(self.products),
+            "total_mrr": f"${total_mrr:,.2f}",
+            "total_arr": f"${total_arr:,.2f}",
+            "total_active_customers": total_customers,
+            "average_churn_rate": f"{avg_churn:.2f}%",
+            "portfolio": [self.get_product_summary(pid) for pid in self.products.keys()]
+        }
+    
+    def project_revenue(self, months: int = 12) -> Dict:
+        """Project revenue for next N months"""
+        
+        projections = []
+        current_date = datetime.utcnow()
+        
+        for month in range(1, months + 1):
+            projection_date = current_date + timedelta(days=30 * month)
+            
+            # Calculate projection considering churn
+            total_projected = 0
+            for product in self.products.values():
+                # Simple projection: MRR adjusted for churn
+                churn_factor = 1 - (product.churn_rate / 100)
+                projected_mrr = product.monthly_recurring_revenue * (churn_factor ** month)
+                total_projected += projected_mrr
+            
+            projections.append({
+                "month": month,
+                "date": projection_date.isoformat(),
+                "projected_mrr": f"${total_projected:,.2f}",
+                "projected_arr": f"${total_projected * 12:,.2f}"
+            })
+        
+        return {
+            "projection_period_months": months,
+            "projections": projections
+        }
+    
+    def export_report(self, filepath: str) -> bool:
+        """Export revenue report to JSON file"""
+        
+        try:
+            report = {
+                "generated_at": datetime.utcnow().isoformat(),
+                "portfolio_summary": self.get_portfolio_summary(),
+                "revenue_projections": self.project_revenue(12),
+                "products": {
+                    pid: asdict(product) for pid, product in self.products.items()
+                }
+            }
+            
+            # Convert lists to JSON-serializable format
+            report_json = json.dumps(report, indent=2, default=str)
+            
+            with open(filepath, 'w') as f:
+                f.write(report_json)
+            
+            return True
+        except Exception as e:
+            print(f"✗ Error exporting report: {str(e)}")
+            return False
+
+
+if __name__ == "__main__":
+    # Example usage
+    engine = QuantumRevenueEngine()
+    
+    # Register products
+    engine.register_product(
+        "mesh-messenger",
+        "Zero-Human Mesh Messenger",
+        9.0, 99.0, 14500.0
+    )
+    
+    engine.register_product(
+        "governance-platform",
+        "Zero-Human AI Governance Platform",
+        299.0, 1999.0, 50000.0
+    )
+    
+    # Update metrics
+    engine.update_customer_count("mesh-messenger", 2000)
+    engine.update_customer_count("governance-platform", 50)
+    
+    # Calculate churn
+    engine.calculate_churn_rate("mesh-messenger", 2100, 2000)
+    engine.calculate_churn_rate("governance-platform", 52, 50)
+    
+    # Calculate LTV
+    engine.calculate_ltv("mesh-messenger", 72.50, 24)  # $7.25/customer/month
+    engine.calculate_ltv("governance-platform", 1000, 24)
+    
+    # Print portfolio summary
+    print("\n" + "="*60)
+    print("PORTFOLIO REVENUE SUMMARY")
+    print("="*60)
+    
+    summary = engine.get_portfolio_summary()
+    print(f"Total Products: {summary['total_products']}")
+    print(f"Total MRR: {summary['total_mrr']}")
+    print(f"Total ARR: {summary['total_arr']}")
+    print(f"Total Active Customers: {summary['total_active_customers']}")
+    print(f"Average Churn Rate: {summary['average_churn_rate']}")
+    
+    # Export report
+    engine.export_report("revenue_report.json")
+    print(f"\n✓ Report exported to revenue_report.json")
